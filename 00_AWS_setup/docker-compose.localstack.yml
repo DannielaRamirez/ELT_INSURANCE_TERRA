@@ -1,0 +1,22 @@
+# LocalStack: local emulation of SQS and Step Functions (no AWS charges).
+# Start (from the project root):
+#   docker compose -f 00_AWS_setup\docker-compose.localstack.yml up -d
+# Health: curl http://localhost:4566/_localstack/health
+#
+# The image is pinned to 4.14, the last version that runs without an auth token.
+# State is NOT persisted between restarts (persistence is a paid feature), so
+# 03_dev_create_landing_queue.py is idempotent: run it again after every restart.
+services:
+  localstack:
+    image: localstack/localstack:4.14
+    container_name: dev-localstack
+    ports:
+      - "4566:4566"        # single edge port for every emulated service
+    environment:
+      SERVICES: sqs,stepfunctions
+      DEBUG: "0"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10

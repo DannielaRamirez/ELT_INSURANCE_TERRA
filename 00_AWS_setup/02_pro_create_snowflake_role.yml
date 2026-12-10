@@ -1,0 +1,53 @@
+service: insurance-db-snowflake-iam
+
+provider:
+  name: aws
+  region: us-east-1
+
+custom:
+  bucket_name: insurance-db-stage-s3
+  role_name: snowflake_insurance_stage_role
+  # Placeholder trust (your own account) used until the real Snowflake values are supplied
+  account_root: arn:aws:iam::${aws:accountId}:root
+  snowflake_iam_user_arn: ${env:SNOWFLAKE_IAM_USER_ARN, self:custom.account_root}
+  snowflake_external_id: ${env:SNOWFLAKE_EXTERNAL_ID, 'placeholder-external-id'}
+
+resources:
+  Resources:
+    SnowflakeStageRole:
+      Type: AWS::IAM::Role
+      Properties:
+        RoleName: ${self:custom.role_name}
+        Description: Assumed by Snowflake storage integration to read the stage bucket
+        MaxSessionDuration: 3600
+        AssumeRolePolicyDocument:
+          Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Principal:
+                AWS: ${self:custom.snowflake_iam_user_arn}
+              Action: sts:AssumeRole
+              Condition:
+                StringEquals:
+                  sts:ExternalId: ${self:custom.snowflake_external_id}
+        Policies:
+          - PolicyName: snowflake_insurance_stage_read
+            PolicyDocument:
+              Version: '2012-10-17'
+              Statement:
+                - Effect: Allow
+                  Action:
+                    - s3:GetObject
+                    - s3:GetObjectVersion
+                  Resource: arn:aws:s3:::${self:custom.bucket_name}/*
+                - Effect: Allow
+                  Action:
+                    - s3:ListBucket
+                    - s3:GetBucketLocation
+                  Resource: arn:aws:s3:::${self:custom.bucket_name}
+
+  Outputs:
+    RoleArn:
+      Description: ARN of the role Snowflake assumes
+      Value:
+        Fn::GetAtt: [SnowflakeStageRole, Arn]

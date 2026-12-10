@@ -1,0 +1,14 @@
+profiles.yml
+.user.yml
+logs/
+target/
+dbt_packages/
+.env
+venv/
+.venv/
+*.p8
+*.pem
+secrets/
+node_modules/
+.serverless/
+10_documentation/

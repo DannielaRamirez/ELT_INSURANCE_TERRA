@@ -1,0 +1,6 @@
+# Pin exact versions with pip-compile or uv lock before using in qa/pro.
+snowflake-connector-python
+cryptography
+boto3
+psycopg[binary]
+pytest

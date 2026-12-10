@@ -1,0 +1,26 @@
+service: insurance-db-infrastructure
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+
+plugins:
+  - serverless-s3-deploy
+
+custom:
+  assets:
+    auto: true
+    targets:
+      - bucket: insurance_db_stage_bucket
+        empty: false
+        files:
+          - source: ./folders/
+            globs: '**/*'
+
+resources:
+  Resources:
+    InsuranceDbStageBucket:
+      Type: AWS::S3::Bucket
+      Properties:
+        BucketName: insurance-db-raw-s3
