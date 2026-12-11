@@ -1,0 +1,27 @@
+digraph G {
+  rankdir = "RL";
+  node [shape = rect, fontname = "sans-serif"];
+  "data.snowflake_warehouses.prueba" [label="data.snowflake_warehouses.prueba"];
+  "snowflake_account_role.functional" [label="snowflake_account_role.functional"];
+  "snowflake_account_role.owner" [label="snowflake_account_role.owner"];
+  "snowflake_execute.attach_monitor" [label="snowflake_execute.attach_monitor"];
+  "snowflake_grant_account_role.admin_accountadmin" [label="snowflake_grant_account_role.admin_accountadmin"];
+  "snowflake_grant_account_role.functional_to_sysadmin" [label="snowflake_grant_account_role.functional_to_sysadmin"];
+  "snowflake_grant_account_role.owner_to_sysadmin" [label="snowflake_grant_account_role.owner_to_sysadmin"];
+  "snowflake_grant_account_role.owner_to_users" [label="snowflake_grant_account_role.owner_to_users"];
+  "snowflake_grant_ownership.functional" [label="snowflake_grant_ownership.functional"];
+  "snowflake_grant_privileges_to_account_role.owner" [label="snowflake_grant_privileges_to_account_role.owner"];
+  "snowflake_resource_monitor.monitor" [label="snowflake_resource_monitor.monitor"];
+  "snowflake_service_user.svc" [label="snowflake_service_user.svc"];
+  "snowflake_user.admin" [label="snowflake_user.admin"];
+  "snowflake_execute.attach_monitor" -> "snowflake_resource_monitor.monitor";
+  "snowflake_grant_account_role.admin_accountadmin" -> "snowflake_user.admin";
+  "snowflake_grant_account_role.functional_to_sysadmin" -> "snowflake_account_role.functional";
+  "snowflake_grant_account_role.owner_to_sysadmin" -> "snowflake_account_role.owner";
+  "snowflake_grant_account_role.owner_to_users" -> "snowflake_account_role.owner";
+  "snowflake_grant_account_role.owner_to_users" -> "snowflake_service_user.svc";
+  "snowflake_grant_account_role.owner_to_users" -> "snowflake_user.admin";
+  "snowflake_grant_ownership.functional" -> "snowflake_account_role.owner";
+  "snowflake_grant_ownership.functional" -> "snowflake_grant_account_role.functional_to_sysadmin";
+  "snowflake_grant_privileges_to_account_role.owner" -> "snowflake_account_role.owner";
+}

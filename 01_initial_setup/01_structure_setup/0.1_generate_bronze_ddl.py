@@ -20,6 +20,7 @@ Identifiers are emitted in lowercase snake_case.
 """
 import argparse
 import io
+import json
 import os
 import re
 from datetime import datetime
@@ -28,6 +29,7 @@ import boto3
 import pyarrow as pa
 import pyarrow.parquet as pq
 from botocore.config import Config
+
 
 S3_ENDPOINT = os.getenv("S3_ENDPOINT", "http://localhost:8333")
 S3_BUCKET = os.getenv("S3_BUCKET", "insurance-lake")
@@ -106,6 +108,8 @@ def main() -> None:
         default=os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "v1.0.1__create_bronze_tables.sql"),
     )
+    parser.add_argument("--manifest-out", default="manifest.json",
+                        help="JSON file with the list of tables (default: manifest.json)")
     args = parser.parse_args()
 
     blocks, summary = [], []
@@ -135,8 +139,15 @@ def main() -> None:
     )
     with open(args.output, "w", encoding="utf-8") as f:
         f.write(header + "\n".join(blocks))
-    print(f"\n{len(summary)} tables written to {args.output}")
 
+    with open(args.manifest_out, "w", encoding="utf-8") as f:
+        json.dump(
+            {"schema": args.schema, "tables": [identifier(t) for t, _, _ in summary]},
+            f, indent=2,
+        )
+
+    print(f"\n{len(summary)} tables written to {args.output}")
+    print(f"Manifest written to {args.manifest_out}")
 
 if __name__ == "__main__":
     main()

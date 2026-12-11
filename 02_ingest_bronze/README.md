@@ -29,13 +29,18 @@ cryptography, boto3, psycopg[binary], pytest).
     python 02_ingest_bronze/0.3__reconcile_bronze.py --env dev
     python 02_ingest_bronze/0.4__cleanup_dev_stage.py --env dev --dry-run
     python 02_ingest_bronze/0.4__cleanup_dev_stage.py --env dev --yes
+  ## If the error is logic for example in this case one table contains no records in Postgres and for that don't create the ddl
+    python 02_ingest_bronze/0.4__cleanup_dev_stage.py --env dev --yes --accept-skips
 
 ## Rerun policy
 A non-empty table stops the load. Use `--resume` to continue an interrupted load, or
 `--truncate --yes` for a clean reload (`--confirm-env pro` is also required in pro).
 
 ## Verify on your account first
-- VALIDATION_MODE may be rejected together with MATCH_BY_COLUMN_NAME (the script says so; use --plan).
+- Snowflake rejects VALIDATION_MODE together with MATCH_BY_COLUMN_NAME (confirmed in dev: "does not support COPY with
+  transform"). So `--validate-only` parses the staged files with `SELECT COUNT(*) FROM @stage/<table>/ (FILE_FORMAT => ...)`
+  and compares their columns with the Bronze table using `INFER_SCHEMA`. It loads nothing and reports every failing table.
+  Its first run on a live account confirms that INFER_SCHEMA works on the internal stage.
 - check_file_format reads the USE_LOGICAL_TYPE property from DESC FILE FORMAT.
 - The post-PUT check compares staged size with local size. A stage with the default encryption
   (SNOWFLAKE_FULL) reports the encrypted size, rounded up to a multiple of 16 bytes (1 to 16

@@ -10,7 +10,10 @@ Rerun policy (explicit intent, never silent):
 
 Modes:
     --plan           lists what would be loaded (stage files only, nothing is parsed)
-    --validate-only  runs COPY with VALIDATION_MODE = RETURN_ERRORS (parses the files, loads nothing)
+    --validate-only  reads the staged files with the file format (COUNT(*) parses every file) and compares the
+                     columns found in the files with the Bronze table (INFER_SCHEMA); loads nothing and
+                     reports every failing table. VALIDATION_MODE is not used: Snowflake rejects it together
+                     with MATCH_BY_COLUMN_NAME ("does not support COPY with transform").
 
 Examples:
     python 02_ingest_bronze/0.2__load_bronze.py --env dev --plan
@@ -54,29 +57,57 @@ def check_file_format(cur, args) -> None:
         raise RuntimeError(f'{args.file_format_fq} must set USE_LOGICAL_TYPE = TRUE.')
 
 
-def build_copy_sql(args, table: str, validate: bool = False) -> str:
+def build_copy_sql(args, table: str) -> str:
     sql = (
         f'COPY INTO {args.bronze_fq}.{table} FROM @{args.stage_fq}/{table.lower()}/ '
         f"FILE_FORMAT = (FORMAT_NAME = '{args.file_format_fq}') "
         'MATCH_BY_COLUMN_NAME = CASE_INSENSITIVE '
     )
-    if validate:
-        return sql + 'VALIDATION_MODE = RETURN_ERRORS'
     sql += 'ON_ERROR = ABORT_STATEMENT'
     if args.force:
         sql += ' FORCE = TRUE'
     return sql
 
 
-def validate_table(cur, args, table: str) -> None:
+def table_columns(cur, args, table: str) -> set[str]:
+    rows = run(
+        cur,
+        f'SELECT column_name FROM {args.database}.information_schema.columns '
+        f"WHERE table_schema = '{args.schema.upper()}' AND table_name = '{table.upper()}'",
+    )
+    return {str(r[0]).upper() for r in rows}
+
+
+def validate_table(cur, args, table: str) -> int:
+    '''Check a table before loading it, without loading anything. Returns the rows found in the files.
+
+    1. COUNT(*) over the staged files with the file format parses every file: a corrupt file fails here.
+    2. INFER_SCHEMA lists the columns inside the files. A Bronze column missing from the files would
+       load as NULL without any error (MATCH_BY_COLUMN_NAME), so it is reported; so is a file column
+       that the table does not have (it would be dropped silently).
+    '''
+    location = f'@{args.stage_fq}/{table.lower()}/'
     try:
-        errors = run(cur, build_copy_sql(args, table, validate=True))
+        n_rows = int(run(cur, f"SELECT COUNT(*) FROM {location} (FILE_FORMAT => '{args.file_format_fq}')")[0][0])
+        inferred = {
+            str(r[0]).upper()
+            for r in run(
+                cur,
+                f"SELECT column_name FROM TABLE(INFER_SCHEMA(LOCATION => '{location}', "
+                f"FILE_FORMAT => '{args.file_format_fq}'))",
+            )
+        }
     except snowflake.connector.errors.ProgrammingError as exc:
-        raise RuntimeError(
-            f'VALIDATION_MODE was rejected for {table}: {exc}. Use --plan, or validate in a scratch table.'
-        ) from exc
-    if errors:
-        raise RuntimeError(f'{len(errors)} validation error(s) in {table}; first: {errors[0]}')
+        raise RuntimeError(f'Validation query failed for {table}: {exc}') from exc
+    in_table = table_columns(cur, args, table)
+    problems = []
+    if in_table - inferred:
+        problems.append(f'Bronze columns missing in the files (would load as NULL): {sorted(in_table - inferred)}')
+    if inferred - in_table:
+        problems.append(f'file columns missing in the Bronze table (would be dropped): {sorted(inferred - in_table)}')
+    if problems:
+        raise RuntimeError(f'{table}: ' + '; '.join(problems))
+    return n_rows
 
 
 def summarize_copy(rows: list) -> tuple[int, int]:
@@ -113,6 +144,7 @@ def main() -> int:
     audit_path = Path(args.audit_file or STAGE_DIR / 'logs' / f'load_audit_{args.env}.jsonl')
     records: list[dict] = []
     expected_rows: dict[str, int] = {}
+    invalid: list[str] = []
     failed = False
 
     conn = connect(args)
@@ -157,8 +189,7 @@ def main() -> int:
                         files = staged[table.lower()]
                         rec.update(status='PLANNED', files=len(files), mb=round(sum(files.values()) / 1_048_576, 2))
                     elif args.validate_only:
-                        validate_table(cur, args, table)
-                        rec.update(status='VALIDATED')
+                        rec.update(status='VALIDATED', rows=validate_table(cur, args, table))
                     else:
                         before = count_rows(cur, args, table)
                         if before and not (args.truncate or args.resume):
@@ -174,11 +205,16 @@ def main() -> int:
                         rec.update(status='LOADED' if n_files else 'UP_TO_DATE', files=n_files, rows=n_rows)
                 except Exception as exc:
                     rec.update(status='FAILED', error=str(exc)[:200])
-                    raise
+                    if not args.validate_only:
+                        raise
+                    invalid.append(table)  # validation checks every table and reports all failures at the end
+                    log(f'{table}: VALIDATION FAILED: {exc}')
                 finally:
                     rec['seconds'] = round(time.monotonic() - t0, 1)
                     records.append(rec)
                     log(f'{table}: {rec.get("status")} {rec.get("rows", "")} ({rec["seconds"]}s)')
+            if invalid:
+                raise RuntimeError(f'{len(invalid)} table(s) failed validation: {", ".join(invalid)}')
 
         if not (args.plan or args.validate_only):
             with step('03', 'Verify the load'):

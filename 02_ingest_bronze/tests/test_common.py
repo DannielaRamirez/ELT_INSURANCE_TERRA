@@ -94,7 +94,7 @@ def test_copy_sql_declares_format_and_never_forces_by_default():
     args = SimpleNamespace(bronze_fq='d.bronze', stage_fq='d.bronze.s', file_format_fq='d.bronze.ff', force=False)
     sql = build_copy_sql(args, 'POLICIES')
     assert 'FORMAT_NAME' in sql and 'FORCE' not in sql
-    assert 'VALIDATION_MODE' in build_copy_sql(args, 'POLICIES', validate=True)
+    assert 'VALIDATION_MODE' not in sql  # Snowflake rejects it together with MATCH_BY_COLUMN_NAME
 
 
 def test_manifest_roundtrip(tmp_path):
@@ -141,3 +141,64 @@ def test_expected_stage_sizes_accepts_plain_and_encrypted_size_only():
     assert _put.expected_stage_sizes(100) == {100, 112}
     assert _put.expected_stage_sizes(96) == {96, 112}
     assert 50 not in _put.expected_stage_sizes(100)  # a truncated upload fails the check
+
+
+class ScriptedCursor:
+    """Answers each SQL statement with the rows registered for a fragment of it."""
+
+    def __init__(self, answers):
+        self.answers, self.sql, self._last = answers, [], []
+
+    def execute(self, sql):
+        self.sql.append(sql)
+        for fragment, rows in self.answers.items():
+            if fragment in sql:
+                self._last = rows
+                return
+        raise AssertionError(f'unexpected SQL: {sql}')
+
+    def fetchall(self):
+        return self._last
+
+
+VALIDATE_ARGS = SimpleNamespace(
+    database='dev_insurance_db', schema='bronze', stage_fq='dev_insurance_db.bronze.s',
+    file_format_fq='dev_insurance_db.bronze.parquet_ff',
+)
+
+
+def _validation_cursor(file_columns, table_columns, n_rows=120):
+    return ScriptedCursor({
+        'COUNT(*)': [(n_rows,)],
+        'INFER_SCHEMA': [(c,) for c in file_columns],
+        'information_schema.columns': [(c,) for c in table_columns],
+    })
+
+
+def test_validate_table_returns_rows_found_in_the_files():
+    cur = _validation_cursor(['id', 'name'], ['ID', 'NAME'])
+    assert _load.validate_table(cur, VALIDATE_ARGS, 'POLICY') == 120
+    assert "FILE_FORMAT => 'dev_insurance_db.bronze.parquet_ff'" in cur.sql[0]
+
+
+def test_validate_table_reports_bronze_columns_missing_in_files():
+    cur = _validation_cursor(['id'], ['ID', 'NAME'])
+    with pytest.raises(RuntimeError, match='would load as NULL.*NAME'):
+        _load.validate_table(cur, VALIDATE_ARGS, 'POLICY')
+
+
+def test_validate_table_reports_file_columns_missing_in_bronze():
+    cur = _validation_cursor(['id', 'extra_col'], ['ID'])
+    with pytest.raises(RuntimeError, match='would be dropped.*EXTRA_COL'):
+        _load.validate_table(cur, VALIDATE_ARGS, 'POLICY')
+
+
+def test_validate_table_wraps_snowflake_errors():
+    import snowflake.connector
+
+    class Boom:
+        def execute(self, sql):
+            raise snowflake.connector.errors.ProgrammingError(msg='boom')
+
+    with pytest.raises(RuntimeError, match='Validation query failed for POLICY'):
+        _load.validate_table(Boom(), VALIDATE_ARGS, 'POLICY')

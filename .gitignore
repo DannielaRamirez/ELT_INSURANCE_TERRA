@@ -12,3 +12,10 @@ secrets/
 node_modules/
 .serverless/
 10_documentation/
+data/
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
